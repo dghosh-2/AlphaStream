@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: alphastream
+          POSTGRES_USER: alphastream
+          POSTGRES_PASSWORD: alphastream
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alphastream -d alphastream"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: alphastream
+      POSTGRES_USER: alphastream
+      POSTGRES_PASSWORD: alphastream
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+      RABBITMQ_HOST: localhost
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Ruff
+        run: ruff check alphastream tests
+      - name: Alembic upgrade
+        run: python -m alembic upgrade head
+      - name: Pytest + coverage
+        run: pytest --cov=alphastream --cov-report=term-missing --cov-report=xml
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+      - name: Go test
+        working-directory: gateway
+        run: go test ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.61.0
+          working-directory: gateway
+          args: --timeout=5m
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: [python, go]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build API image
+        run: docker build -f docker/Dockerfile.api -t alphastream-api:ci .
+      - name: Build gateway image
+        run: docker build -f docker/Dockerfile.gateway -t alphastream-gateway:ci .

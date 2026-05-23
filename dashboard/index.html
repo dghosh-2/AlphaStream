@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AlphaStream</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0f14;
+        --fg: #d7e0ea;
+        --muted: #8b9bb0;
+        --accent: #3dff9a;
+        --panel: #121821;
+        --border: #223042;
+      }
+      body {
+        margin: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+          "Courier New", monospace;
+        background: radial-gradient(1200px 800px at 20% 0%, #132032 0%, var(--bg) 55%);
+        color: var(--fg);
+      }
+      header {
+        padding: 18px 20px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand {
+        letter-spacing: 0.12em;
+        font-weight: 700;
+      }
+      .brand span {
+        color: var(--accent);
+      }
+      main {
+        padding: 18px 20px;
+        display: grid;
+        grid-template-columns: 1.2fr 0.8fr;
+        gap: 16px;
+      }
+      @media (max-width: 980px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+      .panel {
+        background: color-mix(in srgb, var(--panel) 92%, transparent);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px;
+      }
+      .panel h2 {
+        margin: 0 0 10px 0;
+        font-size: 13px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+      }
+      input[type="text"] {
+        width: min(520px, 100%);
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #0a1018;
+        color: var(--fg);
+        outline: none;
+      }
+      button {
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+        background: #071a12;
+        color: var(--accent);
+        cursor: pointer;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      th,
+      td {
+        border-bottom: 1px solid var(--border);
+        padding: 8px 6px;
+        text-align: left;
+        vertical-align: top;
+      }
+      a {
+        color: color-mix(in srgb, var(--accent) 70%, white);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .spark {
+        height: 44px;
+      }
+      pre {
+        margin: 0;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 12px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">ALPHA<span>STREAM</span></div>
+      <div class="muted">dashboard → nginx → gateway → api</div>
+    </header>
+    <main>
+      <section class="panel">
+        <h2>Market</h2>
+        <div class="row" style="margin-bottom: 12px">
+          <input id="ticker" type="text" placeholder="TICKER (e.g. AAPL)" />
+          <button id="load">Load</button>
+          <span class="muted" id="status"></span>
+        </div>
+        <canvas id="priceChart" height="120"></canvas>
+        <div style="height: 14px"></div>
+        <h2>Recent filings</h2>
+        <div class="muted" id="cikHint" style="margin: -6px 0 10px 0">
+          Uses CIK from securities metadata when available.
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Form</th>
+              <th>Filed</th>
+              <th>Link</th>
+            </tr>
+          </thead>
+          <tbody id="filingsBody"></tbody>
+        </table>
+      </section>
+
+      <section style="display: grid; gap: 16px">
+        <div class="panel">
+          <h2>Macro (sparklines)</h2>
+          <div class="muted" style="margin: -6px 0 10px 0">Fed funds, CPI, unemployment</div>
+          <div class="row" style="align-items: stretch">
+            <div style="flex: 1">
+              <div class="muted">FEDFUNDS</div>
+              <canvas class="spark" id="sparkFed"></canvas>
+            </div>
+            <div style="flex: 1">
+              <div class="muted">CPIAUCSL</div>
+              <canvas class="spark" id="sparkCpi"></canvas>
+            </div>
+            <div style="flex: 1">
+              <div class="muted">UNRATE</div>
+              <canvas class="spark" id="sparkUn"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Pipeline status</h2>
+          <pre id="pipe"></pre>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const apiBase = "/api/v1";
+
+      const sparkOpts = {
+        type: "line",
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { display: false },
+            y: { display: false },
+          },
+          elements: { point: { radius: 0 } },
+        },
+      };
+
+      function mkSpark(canvasId, color) {
+        const ctx = document.getElementById(canvasId);
+        return new Chart(ctx, {
+          ...sparkOpts,
+          data: {
+            labels: [],
+            datasets: [{ data: [], borderColor: color, tension: 0.25 }],
+          },
+        });
+      }
+
+      const sparkFed = mkSpark("sparkFed", "#3dff9a");
+      const sparkCpi = mkSpark("sparkCpi", "#6aa6ff");
+      const sparkUn = mkSpark("sparkUn", "#ffb020");
+
+      const priceChart = new Chart(document.getElementById("priceChart"), {
+        type: "line",
+        data: { labels: [], datasets: [{ label: "close", data: [], borderColor: "#3dff9a" }] },
+        options: {
+          responsive: true,
+          plugins: { legend: { labels: { color: "#d7e0ea" } } },
+          scales: {
+            x: { ticks: { color: "#8b9bb0", maxTicksLimit: 8 } },
+            y: { ticks: { color: "#8b9bb0" } },
+          },
+        },
+      });
+
+      async function jget(path) {
+        const r = await fetch(apiBase + path, { headers: { Accept: "application/json" } });
+        if (!r.ok) throw new Error(`${r.status} ${path}`);
+        return await r.json();
+      }
+
+      function tail(series, n) {
+        return series.slice(Math.max(0, series.length - n));
+      }
+
+      function setSpark(chart, series, n = 40) {
+        const xs = tail(series, n).map((p) => p.date);
+        const ys = tail(series, n).map((p) => Number(p.value));
+        chart.data.labels = xs;
+        chart.data.datasets[0].data = ys;
+        chart.update();
+      }
+
+      async function loadMacro() {
+        const [fed, cpi, un] = await Promise.all([
+          jget("/macro/FEDFUNDS"),
+          jget("/macro/CPIAUCSL"),
+          jget("/macro/UNRATE"),
+        ]);
+        setSpark(sparkFed, fed, 60);
+        setSpark(sparkCpi, cpi, 60);
+        setSpark(sparkUn, un, 60);
+      }
+
+      async function loadPipeline() {
+        const s = await jget("/pipeline/status");
+        document.getElementById("pipe").textContent = JSON.stringify(s, null, 2);
+      }
+
+      async function loadSecurity(ticker) {
+        try {
+          return await jget(`/securities/${encodeURIComponent(ticker)}`);
+        } catch {
+          return null;
+        }
+      }
+
+      async function loadFilings(cik) {
+        const tbody = document.getElementById("filingsBody");
+        tbody.innerHTML = "";
+        if (!cik) {
+          tbody.innerHTML = `<tr><td colspan="3" class="muted">No CIK on file yet.</td></tr>`;
+          return;
+        }
+        const filings = await jget(`/filings/${encodeURIComponent(cik)}`);
+        for (const f of filings) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${f.form_type}</td><td>${f.filed_date ?? ""}</td><td><a href="${f.filing_url}" target="_blank" rel="noreferrer">open</a></td>`;
+          tbody.appendChild(tr);
+        }
+      }
+
+      async function loadAll() {
+        const ticker = document.getElementById("ticker").value.trim().toUpperCase();
+        const status = document.getElementById("status");
+        status.textContent = "";
+        if (!ticker) return;
+
+        status.textContent = "loading…";
+        const prices = await jget(
+          `/prices/${encodeURIComponent(ticker)}?start=2018-01-01`,
+        ).catch(() => []);
+        const labels = prices.map((p) => p.date);
+        const closes = prices.map((p) => Number(p.close));
+        priceChart.data.labels = labels;
+        priceChart.data.datasets[0].label = `${ticker} close`;
+        priceChart.data.datasets[0].data = closes;
+        priceChart.update();
+
+        const sec = await loadSecurity(ticker);
+        const cik = sec && sec.cik ? String(sec.cik) : "";
+        await loadFilings(cik);
+        status.textContent = "ok";
+      }
+
+      document.getElementById("load").addEventListener("click", () => loadAll().catch((e) => {
+        document.getElementById("status").textContent = String(e);
+      }));
+
+      document.getElementById("ticker").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") document.getElementById("load").click();
+      });
+
+      loadMacro().catch(() => {});
+      loadPipeline().catch(() => {});
+    </script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+# AlphaStream
+
+- Python 3.11+: type hints on all functions; docstrings on modules and public APIs.
+- Prefer structured logging (`logging`); no print in library code.
+- No secrets in code; use environment variables and `python-dotenv` for local dev.
+- FastAPI: Pydantic v2 models for request/response; return correct HTTP status codes.
+- Go gateway: `net/http`, `slog` JSON logs, keep handlers small and testable.
+- Database: SQLAlchemy 2.0 patterns; migrations via Alembic; use upserts for idempotency.
+- RabbitMQ: publisher confirms where practical; ack after successful processing.
+- Tests: pytest + httpx; mock external HTTP and AWS in unit/integration tests.
